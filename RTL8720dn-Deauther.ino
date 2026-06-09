@@ -101,50 +101,40 @@ String parseRequest(String request) {
 }
 
 std::vector<std::pair<String, String>> parsePost(String &request) {
-    std::vector<std::pair<String, String>> post_params;
+  std::vector<std::pair<String, String>> post_params;
 
-    // Find the start of the body
-    int body_start = request.indexOf("\r\n\r\n");
-    if (body_start == -1) {
-        return post_params; // Return an empty vector if no body found
-    }
-    body_start += 4;
-
-    // Extract the POST data
-    String post_data = request.substring(body_start);
-
-    int start = 0;
-    int end = post_data.indexOf('&', start);
-
-    // Loop through the key-value pairs
-    while (end != -1) {
-        String key_value_pair = post_data.substring(start, end);
-        int delimiter_position = key_value_pair.indexOf('=');
-
-        if (delimiter_position != -1) {
-            String key = key_value_pair.substring(0, delimiter_position);
-            String value = key_value_pair.substring(delimiter_position + 1);
-            post_params.push_back({key, value}); // Add the key-value pair to the vector
-        }
-
-        start = end + 1;
-        end = post_data.indexOf('&', start);
-    }
-
-    // Handle the last key-value pair
-    String key_value_pair = post_data.substring(start);
-    int delimiter_position = key_value_pair.indexOf('=');
-    if (delimiter_position != -1) {
-        String key = key_value_pair.substring(0, delimiter_position);
-        String value = key_value_pair.substring(delimiter_position + 1);
-        post_params.push_back({key, value});
-    }
-
+  // The body starts after the blank line separating headers from content.
+  int body_start = request.indexOf("\r\n\r\n");
+  if (body_start == -1) {
     return post_params;
+  }
+  body_start += 4;
+
+  String post_data = request.substring(body_start);
+
+  // Split the "key=value&key=value" body into individual pairs.
+  int start = 0;
+  while (start <= post_data.length()) {
+    int end = post_data.indexOf('&', start);
+    String pair = (end == -1) ? post_data.substring(start) : post_data.substring(start, end);
+
+    int delimiter_position = pair.indexOf('=');
+    if (delimiter_position != -1) {
+      String key = pair.substring(0, delimiter_position);
+      String value = pair.substring(delimiter_position + 1);
+      post_params.push_back({key, value});
+    }
+
+    if (end == -1) break;
+    start = end + 1;
+  }
+
+  return post_params;
 }
 
 String makeResponse(int code, String content_type) {
-  String response = "HTTP/1.1 " + String(code) + " OK\n";
+  String status = (code == 200) ? "OK" : "Not Found";
+  String response = "HTTP/1.1 " + String(code) + " " + status + "\n";
   response += "Content-Type: " + content_type + "\n";
   response += "Connection: close\n\n";
   return response;
@@ -152,8 +142,32 @@ String makeResponse(int code, String content_type) {
 
 String makeRedirect(String url) {
   String response = "HTTP/1.1 307 Temporary Redirect\n";
-  response += "Location: " + url;
+  response += "Location: " + url + "\n";
+  response += "Connection: close\n\n";
   return response;
+}
+
+// Renders a single scan-result row for the network tables.
+String renderNetworkRow(uint32_t i) {
+  const WiFiScanResult &net = scan_results[i];
+  int width = net.rssi + 120;
+  int colorWidth = net.rssi + 130;
+
+  String color;
+  if (colorWidth < 50) color = "meter_red";
+  else if (colorWidth < 70) color = "meter_orange";
+  else color = "meter_green";
+
+  String ssid = (net.ssid.length() > 0) ? net.ssid : "**HIDDEN**";
+
+  String row = "<tr>";
+  row += "<td>" + ssid + "</td>";
+  row += "<td class='tdFixed'>" + String(net.channel) + "</td>";
+  row += "<td>" + net.bssid_str + "</td>";
+  row += "<td class='tdMeter'><div class='meter_background'> <div class='meter_forground " + color + "' style='width: " + String(width) + "%'><div class='meter_value'>" + String(net.rssi) + "</div></div></div></td>";
+  row += "<td><label class='checkBoxContainer'><input type='checkbox' name='network' value='" + String(i) + "'><span class='checkmark'></span></label></td>";
+  row += "</tr>";
+  return row;
 }
 
 void handleRoot(WiFiClient &client) {
@@ -178,7 +192,6 @@ void handleRoot(WiFiClient &client) {
         color: #bfbfbb;
         padding: .2em 1em;
         border-radius: 3px;
-        // border-left: solid #20c20e 5px;
         font-weight: 100;
         text-align: center;
         width: 50%;
@@ -221,14 +234,12 @@ void handleRoot(WiFiClient &client) {
 
       td {
         word-break: keep-all;
-        // padding: 10px 6px;
         text-align: left;
         border-bottom: 1px solid #5d5d5d;
       }
-      
+
       .tdMeter {
         word-break: break-all;
-        // padding: 10px 6px;
         padding-right: 10px;
         text-align: left;
         border-bottom: 1px solid #5d5d5d;
@@ -243,7 +254,6 @@ void handleRoot(WiFiClient &client) {
 
       th {
           word-break: break-word;
-          // padding: 10px 6px;
           text-align: left;
           border-bottom: 1px solid #5d5d5d;
       }
@@ -315,10 +325,7 @@ void handleRoot(WiFiClient &client) {
               /* Meter */
       .meter_background{
         background: #42464D;
-        // width: 100%;
         word-break: normal;
-        // min-width: 100px;
-        // min-width: 45px;
       }
       .meter_forground{
         color: #fff;
@@ -353,18 +360,18 @@ void handleRoot(WiFiClient &client) {
       }
       
       .button-container {
-        display: flex; /* Usar flexbox */
-        justify-content: start; /* Espacio entre los botones */
-        align-items: center; /* Centra los elementos horizontalmente */
+        display: flex;
+        justify-content: start;
+        align-items: center;
         align-content: center;
         column-gap: 15px;
       }
 
       .button-double{
-        display: flex; /* Usar flexbox */
+        display: flex;
         flex-direction: column;
-        justify-content: start; /* Espacio entre los botones */
-        align-items: center; /* Centra los elementos horizontalmente */
+        justify-content: start;
+        align-items: center;
         align-content: center;
         row-gap: 15px;
       }
@@ -377,7 +384,6 @@ void handleRoot(WiFiClient &client) {
       input[type=button] {
         display: inline-block;
         height: 38px;
-        // padding: 0 20px;
         color: #fff;
         text-align: center;
         font-size: 11px;
@@ -477,21 +483,7 @@ void handleRoot(WiFiClient &client) {
 
   for (uint32_t i = 0; i < scan_results.size(); i++) {
     if (scan_results[i].channel >= 36) {
-      String color = "";
-      int width = scan_results[i].rssi + 120;
-      int colorWidth = scan_results[i].rssi + 130;
-
-      if (colorWidth < 50) color = "meter_red";
-      else if (colorWidth < 70) color = "meter_orange";
-      else color = "meter_green";
-
-      response += "<tr>";
-      response += "<td>" + String((scan_results[i].ssid.length() > 0) ? scan_results[i].ssid : "**HIDDEN**") + "</td>";
-      response += "<td class='tdFixed'>" + String(scan_results[i].channel) + "</td>";
-      response += "<td>" + scan_results[i].bssid_str + "</td>";
-      response += "<td class='tdMeter'><div class='meter_background'> <div class='meter_forground " + String(color) + "' style='width: " + String(width) + "%'><div class='meter_value'>" + String(scan_results[i].rssi) + "</div></div></div></td>";
-      response += "<td><label class='checkBoxContainer'><input type='checkbox' name='network' value='" + String(i) + "'><span class='checkmark'></span></label></td>";
-      response += "</tr>";
+      response += renderNetworkRow(i);
     }
   }
   response += R"(
@@ -512,21 +504,7 @@ void handleRoot(WiFiClient &client) {
 
   for (uint32_t i = 0; i < scan_results.size(); i++) {
     if (scan_results[i].channel <= 14) {
-      String color = "";
-      int width = scan_results[i].rssi + 120;
-      int colorWidth = scan_results[i].rssi + 130;
-
-      if (colorWidth < 50) color = "meter_red";
-      else if (colorWidth < 70) color = "meter_orange";
-      else color = "meter_green";
-      
-      response += "<tr>";
-      response += "<td>" + String((scan_results[i].ssid.length() > 0) ? scan_results[i].ssid : "**HIDDEN**") + "</td>";
-      response += "<td class='tdFixed'>" + String(scan_results[i].channel) + "</td>";
-      response += "<td>" + scan_results[i].bssid_str + "</td>";
-      response += "<td class='tdMeter'><div class='meter_background'> <div class='meter_forground " + String(color) + "' style='width: " + String(width) + "%'><div class='meter_value'>" + String(scan_results[i].rssi) + "</div></div></div></td>";
-      response += "<td><label class='checkBoxContainer'><input type='checkbox' name='network' value='" + String(i) + "'><span class='checkmark'></span></label></td>";
-      response += "</tr>";
+      response += renderNetworkRow(i);
     }
   }
   response += R"(
@@ -548,11 +526,11 @@ void handleRoot(WiFiClient &client) {
     <table>
       <tr><th>State</th><th>Current Value</th></tr>
   )";
-  response += "<tr><td>Status Attack</td><td>" + String(isDeauthing ? "Running" : "Stopped") + "</th></tr>";
-  response += "<tr><td>LED Enabled</td><td>" + String(led ? "Yes" : "No") + "</th></tr>";
-  response += "<tr><td>Frame Sent</td><td>" + String(sent_frames) + "</th></tr>";
-  response += "<tr><td>Send Delay</td><td>" + String(send_delay) + "</th></tr>";
-  response += "<tr><td>Number of frames send each time</td><td>" + String(frames_per_deauth) + "</th></tr>";
+  response += "<tr><td>Status Attack</td><td>" + String(isDeauthing ? "Running" : "Stopped") + "</td></tr>";
+  response += "<tr><td>LED Enabled</td><td>" + String(led ? "Yes" : "No") + "</td></tr>";
+  response += "<tr><td>Frame Sent</td><td>" + String(sent_frames) + "</td></tr>";
+  response += "<tr><td>Send Delay</td><td>" + String(send_delay) + "</td></tr>";
+  response += "<tr><td>Number of frames send each time</td><td>" + String(frames_per_deauth) + "</td></tr>";
   response += "</table>";
   response += R"(
     <h2>Setup</h2>
